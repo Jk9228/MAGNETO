@@ -1,181 +1,111 @@
-from __future__ import print_function
+import argparse
+import os
 import numpy as np
-
-from hyperopt import Trials, STATUS_OK, tpe, hp
-from keras.datasets import mnist
-from keras.layers.core import Dense, Dropout, Activation
-from keras.layers import Input, Dense, Dropout, BatchNormalization, Flatten, concatenate, LSTM, Conv2D, Conv1D, MaxPooling1D, MaxPooling2D, ZeroPadding2D, Activation, Add, AveragePooling2D
-from keras import optimizers
-from keras.models import Model
-from keras.models import Sequential
-from keras.utils import np_utils
-from keras import callbacks
-
-
-
 import pandas as pd
+from hyperopt import STATUS_OK, Trials, fmin, hp, tpe
+from sklearn.preprocessing import MinMaxScaler
+from tensorflow.keras import callbacks
+from tensorflow.keras.layers import Dense, Dropout, Input
+from tensorflow.keras.models import Model
+from tensorflow.keras.optimizers import Adam
+from tensorflow.keras.utils import to_categorical
+
 np.random.seed(12)
 
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-from keras.optimizers import RMSprop, Adadelta, Adagrad, Nadam, Adam
+def load_data(dataset_dir=None, train_file="Train.csv", test_file="Test_UNSW_NB15.csv", label_prefix="classification"):
+    if dataset_dir is None:
+        dataset_dir = os.path.join(CURRENT_DIR, "dataset", "UNSW_NB15")
+    train_df = pd.read_csv(os.path.join(dataset_dir, train_file))
+    test_df = pd.read_csv(os.path.join(dataset_dir, test_file))
 
-#import global_config
-from time import perf_counter
+    target_cols = [c for c in train_df.columns if c.strip().lower().startswith(label_prefix.strip().lower())]
+    if not target_cols:
+        raise ValueError(f"Could not find label column matching '{label_prefix}' in {list(train_df.columns)}")
 
+    y_train = to_categorical(train_df[target_cols[0]].values.astype(int), num_classes=2)
+    y_test = to_categorical(test_df[target_cols[0]].values.astype(int), num_classes=2)
 
-
-
-def data():
-    """
-    Data providing function:
-
-    This function is separated from create_model() so that hyperopt
-    won't reload data for each evaluation run.
-    """
-
-    pathDataset = 'dataset/UNSW_NB15/'
-    path = 'Train'
-    pathTest = 'Test_UNSW_NB15'
-
-
-    train = pd.read_csv(pathDataset + path + ".csv")
-    test = pd.read_csv(pathDataset + pathTest + ".csv")
-    clsT=' classification.'
-    train_normal= train
-    test_normal = test
-    #train_anormal = train[(train[clsT] == 0)]
-    #train_normal = train[(train[clsT] == 1)]
-    #test_normal = test[(test[clsT] == 1)]
-    #print(train_normal.shape)
-    #print(test_normal.shape)
-    #test_anormal = test[(test[clsT] == 0)]
-
-    clssList = train.columns.values
-    target = [i for i in clssList if i.startswith(clsT)]
-    # target = [i for i in clssList if i.startswith(self._clsTrain)]
-
-    # remove label from dataset to create Y ds
-    y_train = train_normal[target]
-    y_test = test_normal[target]
-    # remove label from dataset
-    x_train = train_normal.drop(target, axis=1)
-    x_train = x_train.values
-    x_test = test_normal.drop(target, axis=1)
-    x_test = x_test.values
-
-
-    nb_classes = 2
-    y_train = np_utils.to_categorical(y_train, nb_classes)
-    y_test = np_utils.to_categorical(y_test, nb_classes)
+    scaler = MinMaxScaler()
+    x_train = scaler.fit_transform(train_df.drop(columns=target_cols).values.astype(np.float32))
+    x_test = scaler.transform(test_df.drop(columns=target_cols).values.astype(np.float32))
     return x_train, y_train, x_test, y_test
 
-def getBatchSize(p, bs):
-        return bs[p]
 
+def build_and_train_autoencoder(x_train, params):
+    input_dim = x_train.shape[1]
+    inp = Input(shape=(input_dim,))
 
-def Autoencoder(x_train, y_train, x_test, y_test):
-    input_shape = (x_train.shape[1],)
-    input2 = Input(input_shape)
+    encoded = Dense(128, activation='relu', kernel_initializer='glorot_uniform', name='encod1')(inp)
+    encoded = Dense(64, activation='relu', kernel_initializer='glorot_uniform', name='encod2')(encoded)
+    encoded = Dropout(float(params['dropout']))(encoded)
+    decoded = Dense(128, activation='relu', kernel_initializer='glorot_uniform', name='decoder1')(encoded)
+    decoded = Dense(input_dim, activation='linear', kernel_initializer='glorot_uniform', name='decoder3')(decoded)
 
+    model = Model(inputs=inp, outputs=decoded)
+    optimizer = Adam(learning_rate=float(params['lr']))
+    model.compile(loss='mse', optimizer=optimizer)
 
-    # encoder_layer
-    # Dropoout?
-    #  input1 = Dropout(.2)(input)
-    encoded = Dense(128, activation='relu',
-                    kernel_initializer='glorot_uniform',
-                    name='encod1')(input2)
-    encoded = Dense(64, activation='relu',
-                    kernel_initializer='glorot_uniform',
-                    name='encod2')(encoded)
-    encoded= Dropout(0)(encoded)
-    decoded = Dense(128, activation='relu',
-                    kernel_initializer='glorot_uniform',
-                    name='decoder1')(encoded)
-    decoded = Dense(x_train.shape[1], activation='linear',
-                    kernel_initializer='glorot_uniform',
-                    name='decoder3')(decoded)
-
-
-    model = Model(inputs=input2, outputs=decoded)
-    model.summary()
-
-    adam=Adam(lr=0.001)
-    model.compile(loss='mse', metrics=['acc'],
-                  optimizer=adam)
-    model.summary()
-    model.save("AUTOENCODERUNSW.h5")
-    callbacks_list = [
-        callbacks.EarlyStopping(monitor='val_loss', min_delta=0.0001, patience=10, restore_best_weights=True),
+    cb = [
+        callbacks.EarlyStopping(
+            monitor='val_loss',
+            min_delta=0.0001,
+            patience=10,
+            restore_best_weights=True,
+        )
     ]
 
-    history= model.fit(x_train, x_train,
-                      batch_size={{choice([32,64, 128,256,512])}},
-                      epochs=150,
-                      verbose=2,
-                      validation_split=0.2,callbacks=callbacks_list)
+    history = model.fit(
+        x_train,
+        x_train,
+        batch_size=int(params['batch_size']),
+        epochs=int(params.get('epochs', 150)),
+        verbose=2,
+        validation_split=0.2,
+        callbacks=cb,
+    )
 
-
-    # get the highest validation accuracy of the training epochs
-    score = np.amin(history.history['val_loss'])
-    print('Best validation loss of epoch:', score)
-
-
-    scores = [history.history['val_loss'][epoch] for epoch in range(len(history.history['loss']))]
-    score = min(scores)
-    print('Score',score)
-
-
-    print('Best score',global_config.best_score)
-
-
-
-
-    return {'loss': score, 'status': STATUS_OK, 'n_epochs': len(history.history['loss']), 'n_params': model.count_params(), 'model': global_config.best_model}
-
-
-
-
-
+    best_val_loss = float(np.amin(history.history['val_loss']))
+    return model, best_val_loss, len(history.history['loss'])
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description="Train MAGNETO Autoencoder with Hyperopt")
+    parser.add_argument("--dir", default=os.path.join(CURRENT_DIR, "dataset", "UNSW_NB15"), help="Dataset directory")
+    parser.add_argument("--train", default="Train.csv", help="Training CSV filename")
+    parser.add_argument("--test", default="Test_UNSW_NB15.csv", help="Testing CSV filename")
+    parser.add_argument("--label", default="classification", help="Label column prefix")
+    parser.add_argument("--evals", type=int, default=50, help="Hyperopt max evaluations (Table 2)")
+    parser.add_argument("--epochs", type=int, default=150, help="Max training epochs")
+    parser.add_argument("--out", default="AutoencoderN.h5", help="Output .h5 path for best autoencoder")
+    args = parser.parse_args()
 
-    x_train, y_train, x_test, y_test=data()
-    a=Autoencoder(x_train, y_train, x_test, y_test)
-    bs=[32,64,128, 256, 512]
-    lr=[0.0001, 0.0002, 0.0003, 0.0004, 0.0005, 0.0006, 0.0007, 0.0008, 0.0009,
-                             0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.007, 0.008, 0.009,
-                             0.01
-                             ]
-    best_run, best_model = optim.minimize(model=Autoencoder,
-                                          data=data,
-                                          algo=tpe.suggest,
-                                          max_evals=50,
-                                          trials=trials)
-    X_train, Y_train, X_test, Y_test = data()
-    print("Evalutation of best performing model:")
-    print(global_config.best_model.evaluate(X_test, X_test))
-    print("Best performing model chosen hyper-parameters:")
-    print(best_run)
-    outfile = open('AutoencoderN.csv', 'w')
-    outfile.write("\nHyperopt trials")
+    x_train, y_train, x_test, y_test = load_data(args.dir, args.train, args.test, args.label)
 
-    outfile.write("\ntid , loss , learning_rate , Dropout , batch_size")
-    for trial in trials.trials:
-        #outfile.write(str(trial))
-        outfile.write("\n%s , %f , %f , %s , %s" % (trial['tid'],
-                                                        trial['result']['loss'],
-                                                        trial['misc']['vals']['lr'][0],
-                                                        trial['misc']['vals']['Dropout'],
-                                                       getBatchSize(trial['misc']['vals']['batch_size'][0] , bs)
-                                                        ))
+    best_state = {"loss": np.inf, "model": None}
 
-       # outfile.write(str(trial))
+    def objective(params):
+        params["epochs"] = args.epochs
+        model, val_loss, n_epochs = build_and_train_autoencoder(x_train, params)
+        print(f"Trial val_loss: {val_loss:.6f}")
+        if val_loss < best_state["loss"]:
+            best_state["loss"] = val_loss
+            best_state["model"] = model
+            model.save(args.out)
+        return {'loss': val_loss, 'status': STATUS_OK, 'n_epochs': n_epochs}
 
+    space = {
+        "batch_size": hp.choice("batch_size", [32, 64, 128, 256, 512]),
+        "lr": hp.uniform("lr", 0.0001, 0.001),
+        "dropout": hp.uniform("dropout", 0.0, 1.0),
+    }
 
+    trials = Trials()
+    best_run = fmin(fn=objective, space=space, algo=tpe.suggest, max_evals=args.evals, trials=trials)
 
-    outfile.write('\nBest model:\n ')
-    outfile.write(str(best_run))
-    global_config.best_model.save('AutoencoderN.h5')
-    outfile.close()
+    print("Evaluation of best performing autoencoder on test set:")
+    if best_state["model"] is not None:
+        print("Test MSE:", best_state["model"].evaluate(x_test, x_test, verbose=0))
+    print("Best hyper-parameters:", best_run)

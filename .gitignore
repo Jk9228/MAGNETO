@@ -1,0 +1,33 @@
+# Ignore large downloaded & generated dataset files, weights, and caches
+Dataset2Image/dataset/DEMO/
+Dataset2Image/dataset/CICIDS2017/
+Dataset2Image/dataset/UNSW-NB15/
+Dataset2Image/dataset/AAGM/
+Dataset2Image/dataset/KDD/image/
+Dataset2Image/dataset/KDD/numeric/
+Dataset2Image/dataset/**/*.csv
+Dataset2Image/dataset/**/*.pickle
+Dataset2Image/dataset/**/*.png
+Dataset2Image/dataset/**/*_model.h5
+Dataset2Image/dataset/**/acgan_*.h5
+Dataset2Image/dataset/**/MI_model.json
+Dataset2Image/dataset/**/model_*.json
+
+# Keep original repo tracked files
+!Dataset2Image/dataset/KDD/0_MI.json
+!Dataset2Image/dataset/KDD/AutoencoderKDD.h5
+!Dataset2Image/dataset/UNSW_NB15/Autoencoder.h5
+!Dataset2Image/dataset/CICDS2017/readme.md
+!Dataset2Image/dataset/exptable.txt
+
+# Keep small experiment result summary logs (traceability)
+!Dataset2Image/dataset/CICIDS2017/res_10x10_MI_GAN_CNN2.csv
+
+# Python / OS / temporary files
+**/__pycache__/
+*.py[cod]
+*.weights.h5
+best_model.h5
+.venv/
+venv/
+.DS_Store

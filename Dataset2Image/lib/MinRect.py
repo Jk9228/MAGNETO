@@ -1,42 +1,33 @@
 import numpy as np
 from scipy.spatial import ConvexHull
 
+
 def minimum_bounding_rectangle(points):
     """
     Find the smallest bounding rectangle for a set of points.
     Returns a set of points representing the corners of the bounding box.
 
     :param points: an nx2 matrix of coordinates
-    :rval: an nx2 matrix of coordinates
+    :rval: an 4x2 matrix of coordinates
     """
-    from scipy.ndimage.interpolation import rotate
-    pi2 = np.pi/2.
+    pi2 = np.pi / 2.0
 
     # get the convex hull for the points
     hull_points = points[ConvexHull(points).vertices]
 
     # calculate edge angles
-    edges = np.zeros((len(hull_points)-1, 2))
     edges = hull_points[1:] - hull_points[:-1]
-
-    angles = np.zeros((len(edges)))
     angles = np.arctan2(edges[:, 1], edges[:, 0])
-
     angles = np.abs(np.mod(angles, pi2))
     angles = np.unique(angles)
 
     # find rotation matrices
-    # XXX both work
     rotations = np.vstack([
         np.cos(angles),
-        np.cos(angles-pi2),
-        np.cos(angles+pi2),
-        np.cos(angles)]).T
-#     rotations = np.vstack([
-#         np.cos(angles),
-#         -np.sin(angles),
-#         np.sin(angles),
-#         np.cos(angles)]).T
+        np.cos(angles - pi2),
+        np.cos(angles + pi2),
+        np.cos(angles)
+    ]).T
     rotations = rotations.reshape((-1, 2, 2))
 
     # apply rotations to the hull

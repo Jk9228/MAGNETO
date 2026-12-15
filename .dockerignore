@@ -1,0 +1,4 @@
+Dataset2Image/dataset/
+**/__pycache__/
+*.pyc
+.DS_Store
